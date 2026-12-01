@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://gcpfsqanznlmfqhdemic.supabase.co https://viacep.com.br; object-src 'none'; base-uri 'self'; form-action 'self';">
   <meta name="description" content="Inscrição pública gratuita para o Processo Seletivo 2027 do Centro de Capacitação Profissional (CCP) — SDETR — Prefeitura Municipal de Iguaba Grande / RJ.">
   <title>Inscrição Gratuita — Processo Seletivo CCP | Prefeitura de Iguaba Grande</title>
   <style>
@@ -76,6 +77,18 @@
 
     .hidden {
       display: none !important;
+    }
+
+    /* Campo honeypot anti-bot (invisível para humanos, acessível a scrapers/bots) */
+    .hp-field {
+      position: absolute !important;
+      left: -10000px !important;
+      top: auto !important;
+      width: 1px !important;
+      height: 1px !important;
+      overflow: hidden !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
     }
 
     .skip-link {
@@ -1629,6 +1642,10 @@
         </div>
 
         <form id="cpfGateForm" novalidate>
+          <div class="hp-field" aria-hidden="true">
+            <label for="gateWebsiteHp">Não preencha este campo</label>
+            <input type="text" id="gateWebsiteHp" name="website_url_gate" tabindex="-1" autocomplete="off" maxlength="100">
+          </div>
           <div class="field">
             <label for="gateCpfInput">Digite o seu CPF <span class="req-badge" aria-hidden="true">*</span></label>
             <span class="field-help" id="gateCpfHelp">Só os números; os pontos e o traço aparecem sozinhos.</span>
@@ -1684,6 +1701,10 @@
     <!-- Seção do Formulário Passo a Passo -->
     <section id="formSection" class="hidden" aria-label="Formulário de inscrição passo a passo">
       <form id="inscricaoForm" novalidate autocomplete="on">
+        <div class="hp-field" aria-hidden="true">
+          <label for="formWebsiteHp">Não preencha este campo</label>
+          <input type="text" id="formWebsiteHp" name="website_url" tabindex="-1" autocomplete="off" maxlength="100">
+        </div>
         <div class="wizard-card">
           <!-- Alerta de validação amigável do passo atual -->
           <div id="stepAlert" class="alert alert-error hidden" role="alert" aria-live="assertive">
@@ -2167,6 +2188,13 @@
       const DEFAULT_MSG_ENCERRADO =
         'As inscrições para este processo seletivo estão encerradas no momento. Você ainda pode digitar seu CPF abaixo para reimprimir seu comprovante ou ver os próximos passos.';
 
+      const MIN_FORM_FILL_MS = 4000;
+      const SUBMIT_COOLDOWN_MS = 15000;
+      const SUBMIT_COOLDOWN_KEY = 'ccp_inscricao_last_submit_v1';
+      const CPF_RATE_LIMIT_KEY = 'ccp_inscricao_cpf_rate_v1';
+      const CPF_RATE_WINDOW_MS = 60000;
+      const MAX_CPF_CHECKS_PER_MIN = 12;
+
       const state = {
         currentStep: 1,
         processoAtual: null,
@@ -2187,6 +2215,7 @@
         isLoading: false,
         isCheckingCpf: false,
         isSubmitting: false,
+        wizardOpenedAt: 0,
         cepAbortController: null,
         lastFocusedBeforeModal: null
       };
@@ -2218,6 +2247,8 @@
         gateAlertTitle: document.getElementById('gateAlertTitle'),
         gateAlertMessage: document.getElementById('gateAlertMessage'),
         cpfGateForm: document.getElementById('cpfGateForm'),
+        gateWebsiteHp: document.getElementById('gateWebsiteHp'),
+        formWebsiteHp: document.getElementById('formWebsiteHp'),
         gateCpfInput: document.getElementById('gateCpfInput'),
         gateCpfFeedback: document.getElementById('gateCpfFeedback'),
         gateContinueBtn: document.getElementById('gateContinueBtn'),
@@ -2368,6 +2399,61 @@
         } else {
           inputEl.removeAttribute('aria-invalid');
         }
+      }
+
+      // Escapamento estrito contra XSS para renderização segura de dados do usuário
+      function escapeHtml(value) {
+        return String(value == null ? '' : value)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      // Sanitização defensiva de texto antes do envio ao backend (remove caracteres de controle e trunca)
+      function sanitizeInput(value, maxLen) {
+        const cleaned = String(value == null ? '' : value)
+          .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+          .trim();
+        return maxLen ? cleaned.slice(0, maxLen) : cleaned;
+      }
+
+      // Controle de taxa por janela deslizante via sessionStorage (anti-enumeração / anti-spam)
+      function checkRateLimit(storageKey, windowMs, maxAttempts) {
+        const now = Date.now();
+        try {
+          const raw = window.sessionStorage.getItem(storageKey);
+          const list = (raw ? JSON.parse(raw) : []).filter(function (ts) {
+            return typeof ts === 'number' && (now - ts) < windowMs;
+          });
+          if (list.length >= maxAttempts) {
+            return false;
+          }
+          list.push(now);
+          window.sessionStorage.setItem(storageKey, JSON.stringify(list));
+        } catch (_err) {
+          // Navegador em modo restrito sem sessionStorage: prossegue sem bloquear usuário legítimo
+        }
+        return true;
+      }
+
+      function getRemainingCooldownSeconds(storageKey, cooldownMs) {
+        try {
+          const last = parseInt(window.sessionStorage.getItem(storageKey) || '0', 10);
+          if (!last || Number.isNaN(last)) return 0;
+          const elapsed = Date.now() - last;
+          if (elapsed < cooldownMs) {
+            return Math.ceil((cooldownMs - elapsed) / 1000);
+          }
+        } catch (_err) {}
+        return 0;
+      }
+
+      function markCooldown(storageKey) {
+        try {
+          window.sessionStorage.setItem(storageKey, String(Date.now()));
+        } catch (_err) {}
       }
 
       function showStepAlert(title, message) {
@@ -2595,10 +2681,12 @@
           }
           return false;
         }
-        if (digits.length < 10) {
+        const ddd = parseInt(digits.slice(0, 2), 10);
+        const allRepeated = /^(\d)\1+$/.test(digits);
+        if (digits.length < 10 || digits.length > 11 || ddd < 11 || ddd > 99 || allRepeated) {
           if (showError) {
             setInputValidationState(els.telefoneInput, false);
-            setFeedback(els.telefoneFeedback, 'O telefone parece incompleto. Digite o DDD (ex.: 22) e o número.', 'error');
+            setFeedback(els.telefoneFeedback, 'O telefone parece inválido. Digite o DDD (ex.: 22) e o número completo.', 'error');
           } else {
             setInputValidationState(els.telefoneInput, null);
             setFeedback(els.telefoneFeedback, '', null);
@@ -2618,7 +2706,7 @@
           return true;
         }
         const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-        if (!emailRegex.test(val)) {
+        if (val.length > 150 || !emailRegex.test(val)) {
           if (showError) {
             setInputValidationState(els.emailInput, false);
             setFeedback(els.emailFeedback, 'Esse e-mail parece incorreto. Se não tiver e-mail, pode apagar e deixar em branco.', 'error');
@@ -2627,6 +2715,25 @@
         }
         setInputValidationState(els.emailInput, true);
         setFeedback(els.emailFeedback, '', null);
+        return true;
+      }
+
+      function validateCEP(showError) {
+        const raw = els.cepInput.value.trim();
+        if (!raw) {
+          setInputValidationState(els.cepInput, null);
+          setFeedback(els.cepFeedback, '', null);
+          return true;
+        }
+        const digits = onlyDigits(raw);
+        if (digits.length !== 8 || /^0{8}$/.test(digits)) {
+          if (showError) {
+            setInputValidationState(els.cepInput, false);
+            setFeedback(els.cepFeedback, 'O CEP precisa ter 8 números (ou deixe em branco se não souber).', 'error');
+          }
+          return false;
+        }
+        setInputValidationState(els.cepInput, true);
         return true;
       }
 
@@ -2730,11 +2837,13 @@
         try {
           const client = initSupabaseClient();
 
-          // 1. Lê o Processo Seletivo atual (ex: 1/2027, 2/2027 — Ativo ou Encerrado)
+          // 1. Lê apenas Processos Seletivos públicos (Ativo ou Encerrado)
           const procRes = await client
             .from('processos_seletivos')
             .select('id, codigo, titulo, status, proximos_passos, mensagem_encerrado')
-            .order('created_at', { ascending: false });
+            .in('status', ['Ativo', 'Encerrado'])
+            .order('created_at', { ascending: false })
+            .limit(10);
 
           let activeProc = null;
           if (!procRes.error && Array.isArray(procRes.data)) {
@@ -2927,6 +3036,7 @@
       function openWizardWithCpf(cpfFormatted) {
         state.selectedCursoNome = '';
         state.selectedTurmaId = '';
+        state.wizardOpenedAt = Date.now();
         if (!state.autofilledKey.startsWith(onlyDigits(cpfFormatted) + '|')) {
           state.autofilledKey = '';
           els.autofillStatusBox.textContent = '';
@@ -3046,10 +3156,22 @@
       async function handleCpfGateSubmit(event) {
         event.preventDefault();
         if (state.isCheckingCpf || state.isLoading) return;
+        // Honeypot anti-bot: aborta silenciosamente se preenchido
+        if (els.gateWebsiteHp && els.gateWebsiteHp.value.trim() !== '') {
+          return;
+        }
         hideGateAlert();
 
         if (!validateGateCPF(true)) {
           els.gateCpfInput.focus();
+          return;
+        }
+
+        if (!checkRateLimit(CPF_RATE_LIMIT_KEY, CPF_RATE_WINDOW_MS, MAX_CPF_CHECKS_PER_MIN)) {
+          showGateAlert(
+            'Muitas consultas seguidas',
+            'Por segurança, aguarde 1 minuto antes de realizar uma nova consulta de CPF.'
+          );
           return;
         }
 
@@ -3453,17 +3575,18 @@
       function updateStep5Summary() {
         const curso = getSelectedCursoObject();
         const turma = getSelectedTurmaObject();
-        els.summaryCurso.textContent = curso ? curso.nome : '—';
+        els.summaryCurso.innerHTML = escapeHtml(curso ? curso.nome : '—');
         if (turma) {
           const turnoAmigavel = formatTurnoAmigavel(turma.turno);
           const horario = extractTurmaHorario(turma);
-          els.summaryTurma.textContent = turnoAmigavel +
+          const turmaResumo = turnoAmigavel +
             (horario ? ' (' + horario + ')' : '') +
             (turma.dia_semana ? ' • ' + turma.dia_semana : '');
+          els.summaryTurma.innerHTML = escapeHtml(turmaResumo);
         } else {
-          els.summaryTurma.textContent = '—';
+          els.summaryTurma.innerHTML = escapeHtml('—');
         }
-        els.summaryNome.textContent = els.nomeInput.value.trim() || '—';
+        els.summaryNome.innerHTML = escapeHtml(els.nomeInput.value.trim() || '—');
       }
 
       function validateStep1() {
@@ -3501,6 +3624,16 @@
           showStepAlert('Falta preencher ou corrigir um campo', 'Confira os avisos em vermelho abaixo antes de continuar.');
           firstInvalid.focus();
           firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return false;
+        }
+        return true;
+      }
+
+      function validateStep4() {
+        if (!validateCEP(true)) {
+          showStepAlert('Confira o CEP informado', 'Digite os 8 números do CEP ou deixe o campo em branco.');
+          els.cepInput.focus();
+          els.cepInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
           return false;
         }
         return true;
@@ -3734,7 +3867,25 @@
         event.preventDefault();
         if (state.isSubmitting || state.isLoading) return;
 
+        // Honeypot anti-bot: aborta silenciosamente caso preenchido
+        if (els.formWebsiteHp && els.formWebsiteHp.value.trim() !== '') {
+          return;
+        }
+
         hideStepAlert();
+
+        // Proteção anti-bot: tempo mínimo de preenchimento do formulário
+        if (state.wizardOpenedAt && (Date.now() - state.wizardOpenedAt) < MIN_FORM_FILL_MS) {
+          showStepAlert('Aguarde um instante', 'Por favor, revise seus dados com calma antes de finalizar a inscrição.');
+          return;
+        }
+
+        // Proteção anti-duplicação / anti-rajada: cooldown entre envios
+        const cooldownSeg = getRemainingCooldownSeconds(SUBMIT_COOLDOWN_KEY, SUBMIT_COOLDOWN_MS);
+        if (cooldownSeg > 0) {
+          showStepAlert('Aguarde alguns segundos', 'Para evitar envios duplicados, aguarde ' + cooldownSeg + ' segundo(s) antes de enviar novamente.');
+          return;
+        }
 
         if (!validateStep1()) {
           goToStep(1);
@@ -3748,6 +3899,10 @@
           goToStep(3);
           return;
         }
+        if (!validateStep4()) {
+          goToStep(4);
+          return;
+        }
         if (!validateStep5()) {
           return;
         }
@@ -3757,22 +3912,22 @@
 
         const payload = {
           p_turma_id: turma.id,
-          p_nome: els.nomeInput.value.trim(),
-          p_cpf: els.cpfInput.value.trim(),
-          p_data_nascimento: els.dataNascimentoInput.value,
-          p_sexo: state.sexo || null,
-          p_telefone: els.telefoneInput.value.trim(),
-          p_email: els.emailInput.value.trim() || null,
-          p_cep: els.cepInput.value.trim() || null,
-          p_cidade: els.cidadeInput.value.trim() || 'Iguaba Grande',
-          p_logradouro: els.logradouroInput.value.trim() || null,
-          p_bairro: els.bairroSelect.value || null,
-          p_referencia: els.referenciaInput.value.trim() || null,
-          p_escolaridade: els.escolaridadeSelect.value || null,
-          p_tipo_sanguineo: els.tipoSanguineoSelect.value || 'Não Informado',
-          p_cadunico: buildConditionalValue(state.cadunicoChoice, els.cadunicoDetalheInput),
-          p_alergia: buildConditionalValue(state.alergiaChoice, els.alergiaDetalheInput),
-          p_medicamento: buildConditionalValue(state.medicamentoChoice, els.medicamentoDetalheInput),
+          p_nome: sanitizeInput(els.nomeInput.value, 150),
+          p_cpf: sanitizeInput(els.cpfInput.value, 14),
+          p_data_nascimento: sanitizeInput(els.dataNascimentoInput.value, 10),
+          p_sexo: state.sexo ? sanitizeInput(state.sexo, 30) : null,
+          p_telefone: sanitizeInput(els.telefoneInput.value, 15),
+          p_email: sanitizeInput(els.emailInput.value, 150) || null,
+          p_cep: sanitizeInput(els.cepInput.value, 10) || null,
+          p_cidade: sanitizeInput(els.cidadeInput.value, 100) || 'Iguaba Grande',
+          p_logradouro: sanitizeInput(els.logradouroInput.value, 200) || null,
+          p_bairro: sanitizeInput(els.bairroSelect.value, 100) || null,
+          p_referencia: sanitizeInput(els.referenciaInput.value, 150) || null,
+          p_escolaridade: sanitizeInput(els.escolaridadeSelect.value, 100) || null,
+          p_tipo_sanguineo: sanitizeInput(els.tipoSanguineoSelect.value, 20) || 'Não Informado',
+          p_cadunico: sanitizeInput(buildConditionalValue(state.cadunicoChoice, els.cadunicoDetalheInput), 60),
+          p_alergia: sanitizeInput(buildConditionalValue(state.alergiaChoice, els.alergiaDetalheInput), 170),
+          p_medicamento: sanitizeInput(buildConditionalValue(state.medicamentoChoice, els.medicamentoDetalheInput), 170),
           p_observacoes: null,
           p_tempo_residencia_meses: 0,
           p_renda_per_capita: null,
@@ -3787,7 +3942,8 @@
           const { data, error } = await client.rpc('registrar_inscricao', payload);
 
           if (error) {
-            throw new Error(error.message || 'Erro ao registrar a inscrição no servidor.');
+            console.error('[Inscrição] Erro RPC registrar_inscricao:', error.code || 'SERVER_ERROR');
+            throw new Error('Não foi possível registrar sua inscrição no servidor neste momento. Tente novamente em instantes.');
           }
 
           const result = Array.isArray(data) ? data[0] : data;
@@ -3799,6 +3955,8 @@
             showStepAlert('Inscrição não concluída', msg);
             return;
           }
+
+          markCooldown(SUBMIT_COOLDOWN_KEY);
 
           const turnoComHorario = (function () {
             const base = formatTurnoAmigavel(turma.turno);
@@ -3833,17 +3991,19 @@
          13. COMPROVANTE IMPRIMÍVEL E NOVA INSCRIÇÃO
          ===================================================================== */
       function renderReceipt(info) {
-        els.receiptProtocolo.textContent = String(info.protocolo);
-        els.receiptNome.textContent = String(info.nome);
-        els.receiptCpf.textContent = String(info.cpf);
-        els.receiptCurso.textContent = info.cargaHoraria
-          ? String(info.cursoNome) + ' (' + formatCargaHoraria(info.cargaHoraria) + ')'
-          : String(info.cursoNome);
-        els.receiptTurma.textContent = String(info.turmaIdentificador);
-        els.receiptTurno.textContent = String(info.turno);
-        els.receiptDias.textContent = String(info.diasSemana);
-        els.receiptPeriodo.textContent = String(info.periodo);
-        els.receiptDataHora.textContent = String(info.dataHora);
+        els.receiptProtocolo.innerHTML = escapeHtml(info.protocolo);
+        els.receiptNome.innerHTML = escapeHtml(info.nome);
+        els.receiptCpf.innerHTML = escapeHtml(info.cpf);
+        els.receiptCurso.innerHTML = escapeHtml(
+          info.cargaHoraria
+            ? String(info.cursoNome) + ' (' + formatCargaHoraria(info.cargaHoraria) + ')'
+            : String(info.cursoNome)
+        );
+        els.receiptTurma.innerHTML = escapeHtml(info.turmaIdentificador);
+        els.receiptTurno.innerHTML = escapeHtml(info.turno);
+        els.receiptDias.innerHTML = escapeHtml(info.diasSemana);
+        els.receiptPeriodo.innerHTML = escapeHtml(info.periodo);
+        els.receiptDataHora.innerHTML = escapeHtml(info.dataHora);
 
         els.backToExistingFromReceiptBtn.classList.toggle('hidden', !state.receiptFromExisting);
         els.newRegistrationBtn.classList.toggle('hidden', !state.processoAberto);
@@ -4008,7 +4168,7 @@
           goToStep(3);
         });
         els.nextFromStep4Btn.addEventListener('click', function () {
-          goToStep(5);
+          if (validateStep4()) goToStep(5);
         });
         els.backToStep4Btn.addEventListener('click', function () {
           goToStep(4);
@@ -4055,11 +4215,14 @@
           els.cepInput.value = maskCEP(els.cepInput.value);
           const digits = onlyDigits(els.cepInput.value);
           if (digits.length === 8) {
+            validateCEP(false);
             fetchViaCEP(digits);
           } else {
+            setInputValidationState(els.cepInput, null);
             setFeedback(els.cepFeedback, '', null);
           }
         });
+        els.cepInput.addEventListener('blur', function () { validateCEP(true); });
 
         // Botões Sim/Não (Passo 5)
         bindYesNoGroup(els.cadunicoBtnGroup, 'cadunicoChoice', els.cadunicoDetalheWrap, els.cadunicoDetalheInput);
