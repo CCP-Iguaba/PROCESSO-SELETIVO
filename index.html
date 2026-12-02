@@ -2066,22 +2066,14 @@
           </div>
 
           <div class="receipt-instructions">
-            <h3>Orientações Importantes — Comparecimento Presencial na Sede do CCP</h3>
+            <h3>Valide sua inscrição presencialmente</h3>
             <p>
-              Guarde este comprovante e o seu número de protocolo. A efetivação da matrícula está sujeita à
-              classificação conforme os critérios do Edital do Processo Seletivo CCP 2027 e à conferência presencial
-              da documentação na sede do <strong>Centro de Capacitação Profissional (CCP / SDETR)</strong>.
-            </p>
-            <p><strong>Documentos obrigatórios para apresentar no comparecimento presencial:</strong></p>
-            <ul>
-              <li>Documento oficial de identificação com foto (RG ou CNH) e CPF (originais e cópias);</li>
-              <li>Comprovante de residência atualizado em Iguaba Grande (em nome próprio ou declaração conforme edital);</li>
-              <li>Comprovante de escolaridade compatível com o curso escolhido;</li>
-              <li>Comprovante de CadÚnico/NIS, caso tenha informado inscrição no programa;</li>
-              <li>Este comprovante impresso ou o número de protocolo anotado.</li>
-            </ul>
-            <p>
-              Acompanhe as convocações nos canais oficiais da Prefeitura de Iguaba Grande e mantenha seu telefone/WhatsApp ativo.
+              Compareça à sede do <strong>CCP/SDETR (Rua Nilo Lopes Pessoa, nº 126, Centro)</strong> entre os dias
+              <strong>04/01/2027 e 15/01/2027 (das 08h30 às 16h30)</strong> para realizar a entrevista presencial e entregar,
+              em envelope identificado, os originais e cópias de: documento de identificação válido com foto, CPF, comprovante
+              de residência recente em Iguaba Grande (últimos 90 dias), comprovante de escolaridade e folha resumo do CadÚnico
+              (se possuir). (Menores de 18 anos devem estar acompanhados do responsável legal com documento, comprovante de
+              vínculo e Termo de Responsabilidade assinado).
             </p>
           </div>
 
@@ -3346,6 +3338,28 @@
         enabledCards[nextIndex].focus();
       }
 
+      function isTurmaAlreadyEnrolled(turma) {
+        if (!turma || !Array.isArray(state.existingInscricoes) || state.existingInscricoes.length === 0) {
+          return false;
+        }
+        const turmaIdStr = turma.id !== undefined && turma.id !== null ? String(turma.id) : '';
+        const turmaCursoNorm = normalizeText(turma.curso_nome || '');
+        const turmaIdentNorm = normalizeText(turma.identificador || '');
+
+        return state.existingInscricoes.some(function (reg) {
+          if (!reg) return false;
+          if (turmaIdStr && reg.turma_id !== undefined && reg.turma_id !== null && String(reg.turma_id) === turmaIdStr) {
+            return true;
+          }
+          const regCursoNorm = normalizeText(reg.curso_nome || '');
+          const regIdentNorm = normalizeText(reg.turma_identificador || reg.identificador || '');
+          if (turmaCursoNorm && regCursoNorm === turmaCursoNorm && turmaIdentNorm && regIdentNorm === turmaIdentNorm) {
+            return true;
+          }
+          return false;
+        });
+      }
+
       function renderCursosCards(focusSelected) {
         els.cursosCardsList.replaceChildren();
 
@@ -3483,18 +3497,23 @@
         let selectedCardEl = null;
 
         turmasDisponiveis.forEach(function (turma) {
-          const isSelected = String(state.selectedTurmaId) === String(turma.id);
+          const alreadyEnrolled = isTurmaAlreadyEnrolled(turma);
+          if (alreadyEnrolled && String(state.selectedTurmaId) === String(turma.id)) {
+            state.selectedTurmaId = '';
+          }
+          const isSelected = !alreadyEnrolled && String(state.selectedTurmaId) === String(turma.id);
           const turnoLabel = formatTurnoAmigavel(turma.turno);
           const horarioLabel = extractTurmaHorario(turma);
 
           const card = document.createElement('div');
-          card.className = 'choice-card' + (isSelected ? ' is-selected' : '');
+          card.className = 'choice-card' + (isSelected ? ' is-selected' : '') + (alreadyEnrolled ? ' is-disabled' : '');
           card.setAttribute('role', 'radio');
           card.setAttribute('aria-checked', String(isSelected));
-          card.tabIndex = 0;
+          card.setAttribute('aria-disabled', String(alreadyEnrolled));
+          card.tabIndex = alreadyEnrolled ? -1 : 0;
           if (isSelected) selectedCardEl = card;
 
-          // 1) Horário em destaque + selo "Escolher" / "✓ Escolhido"
+          // 1) Horário em destaque + selo "Escolher" / "✓ Escolhido" / "✓ Já inscrito"
           const top = document.createElement('div');
           top.className = 'choice-card-top';
 
@@ -3512,7 +3531,9 @@
           const badge = document.createElement('span');
           badge.className = 'choice-select-badge';
           badge.setAttribute('aria-hidden', 'true');
-          badge.textContent = isSelected ? '\u2713 Escolhido' : 'Escolher';
+          badge.textContent = alreadyEnrolled
+            ? '\u2713 Já inscrito'
+            : (isSelected ? '\u2713 Escolhido' : 'Escolher');
 
           top.appendChild(title);
           top.appendChild(badge);
@@ -3524,33 +3545,37 @@
 
           const periodoEl = document.createElement('p');
           periodoEl.className = 'choice-support-line';
-          periodoEl.textContent = 'Período: ' + formatPeriodo(turma.data_inicio, turma.data_fim);
+          periodoEl.textContent = alreadyEnrolled
+            ? 'Você já possui inscrição ativa nesta turma.'
+            : 'Período: ' + formatPeriodo(turma.data_inicio, turma.data_fim);
           supportStack.appendChild(periodoEl);
 
           card.appendChild(supportStack);
 
-          function selectThisTurma(viaKeyboard) {
-            state.selectedTurmaId = String(turma.id);
-            hideStepAlert();
-            renderTurmasCards(Boolean(viaKeyboard));
-            updateMobileStickyBar();
-          }
-
-          card.addEventListener('click', function () {
-            selectThisTurma(false);
-          });
-          card.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              selectThisTurma(true);
-            } else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-              e.preventDefault();
-              moveRadioFocus(els.turmasCardsList, card, 1);
-            } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-              e.preventDefault();
-              moveRadioFocus(els.turmasCardsList, card, -1);
+          if (!alreadyEnrolled) {
+            function selectThisTurma(viaKeyboard) {
+              state.selectedTurmaId = String(turma.id);
+              hideStepAlert();
+              renderTurmasCards(Boolean(viaKeyboard));
+              updateMobileStickyBar();
             }
-          });
+
+            card.addEventListener('click', function () {
+              selectThisTurma(false);
+            });
+            card.addEventListener('keydown', function (e) {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                selectThisTurma(true);
+              } else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+                e.preventDefault();
+                moveRadioFocus(els.turmasCardsList, card, 1);
+              } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+                e.preventDefault();
+                moveRadioFocus(els.turmasCardsList, card, -1);
+              }
+            });
+          }
 
           els.turmasCardsList.appendChild(card);
         });
