@@ -1405,7 +1405,7 @@
     @media print {
       @page {
         size: A4 portrait;
-        margin: 10mm;
+        margin: 0;
       }
 
       html,
@@ -1445,7 +1445,7 @@
 
       #receiptSection {
         margin: 0 !important;
-        padding: 0 !important;
+        padding: 10mm !important;
       }
 
       .receipt-card {
@@ -1776,6 +1776,18 @@
                 <span class="field-help" id="nomeHelp">Digite seu nome igual está no RG.</span>
                 <input type="text" id="nomeInput" name="nome" required maxlength="150" autocomplete="name" placeholder="Ex.: Maria da Silva Santos" aria-required="true" aria-describedby="nomeHelp nomeFeedback">
                 <span class="field-feedback" id="nomeFeedback" aria-live="polite"></span>
+
+                <div style="margin-top:0.55rem;">
+                  <button type="button" id="toggleNomeSocialBtn" class="toggle-choice-btn" aria-expanded="false" aria-controls="nomeSocialWrap" style="width:auto;min-height:42px;padding:0.45rem 1rem;font-size:0.9rem;">
+                    Informar nome social
+                  </button>
+                </div>
+
+                <div id="nomeSocialWrap" class="conditional-detail hidden">
+                  <label for="nomeSocialInput">Nome social <span class="opt-pill">Opcional</span></label>
+                  <span class="field-help">Nome pelo qual você prefere ser chamado(a) durante o atendimento e as aulas.</span>
+                  <input type="text" id="nomeSocialInput" name="nome_social" maxlength="150" autocomplete="off" placeholder="Digite seu nome social">
+                </div>
               </div>
 
               <div class="field">
@@ -1794,6 +1806,10 @@
                     <button type="button" class="toggle-choice-btn" data-sexo="Feminino" aria-pressed="false">Feminino</button>
                     <button type="button" class="toggle-choice-btn" data-sexo="Masculino" aria-pressed="false">Masculino</button>
                     <button type="button" class="toggle-choice-btn" data-sexo="Outro" aria-pressed="false">Outro</button>
+                  </div>
+                  <div id="sexoOutroWrap" class="conditional-detail hidden">
+                    <label for="sexoOutroInput">Qual? <span class="opt-pill">Especifique</span></label>
+                    <input type="text" id="sexoOutroInput" name="sexo_outro" maxlength="30" placeholder="Digite como prefere se identificar">
                   </div>
                 </div>
 
@@ -2098,7 +2114,6 @@
   <footer class="site-footer no-print">
     <p><strong>Prefeitura Municipal de Iguaba Grande / RJ</strong> &mdash; Secretaria de Desenvolvimento Econômico, Trabalho e Renda (SDETR)</p>
     <p>Centro de Capacitação Profissional (CCP) &bull; Processo Seletivo &bull; Protegido pela LGPD (Lei nº 13.709/2018)</p>
-    <p class="kitsune-brand-line"><strong>Kitsune &bull; Tecnologia &amp; Gestão Integrada</strong> | Desenvolvido por Klauss Losso</p>
   </footer>
 
   <!-- Modal Aviso de Privacidade (LGPD) -->
@@ -2299,6 +2314,11 @@
         dataNascimentoFeedback: document.getElementById('dataNascimentoFeedback'),
         autofillStatusBox: document.getElementById('autofillStatusBox'),
         sexoBtnGroup: document.getElementById('sexoBtnGroup'),
+        sexoOutroWrap: document.getElementById('sexoOutroWrap'),
+        sexoOutroInput: document.getElementById('sexoOutroInput'),
+        toggleNomeSocialBtn: document.getElementById('toggleNomeSocialBtn'),
+        nomeSocialWrap: document.getElementById('nomeSocialWrap'),
+        nomeSocialInput: document.getElementById('nomeSocialInput'),
         telefoneInput: document.getElementById('telefoneInput'),
         telefoneFeedback: document.getElementById('telefoneFeedback'),
         emailInput: document.getElementById('emailInput'),
@@ -3478,11 +3498,16 @@
           const top = document.createElement('div');
           top.className = 'choice-card-top';
 
-          const title = document.createElement('div');
-          title.className = 'choice-card-title';
-          title.textContent = horarioLabel
+          const diaSemanaText = String(turma.dia_semana || '').trim();
+          const turnoHorarioText = horarioLabel
             ? turnoLabel + ' — ' + horarioLabel
             : turnoLabel;
+
+          const title = document.createElement('div');
+          title.className = 'choice-card-title';
+          title.textContent = diaSemanaText
+            ? diaSemanaText + ' - ' + turnoHorarioText
+            : turnoHorarioText;
 
           const badge = document.createElement('span');
           badge.className = 'choice-select-badge';
@@ -3496,11 +3521,6 @@
           // 2) Textos de apoio leves (peso normal, 16px, line-height 1.55)
           const supportStack = document.createElement('div');
           supportStack.className = 'choice-support-stack';
-
-          const daysEl = document.createElement('p');
-          daysEl.className = 'choice-support-line';
-          daysEl.textContent = 'Dias de aula: ' + String(turma.dia_semana || 'Conforme calendário do CCP');
-          supportStack.appendChild(daysEl);
 
           const periodoEl = document.createElement('p');
           periodoEl.className = 'choice-support-line';
@@ -3722,14 +3742,36 @@
         }
 
         if (profile.sexo) {
-          const sexoNorm = normalizeText(profile.sexo);
+          const sexoRaw = String(profile.sexo).trim();
+          const sexoNorm = normalizeText(sexoRaw);
+          let matchedPreset = false;
           state.sexo = '';
           els.sexoBtnGroup.querySelectorAll('.toggle-choice-btn').forEach(function (b) {
             const match = normalizeText(b.dataset.sexo) === sexoNorm;
-            if (match) state.sexo = b.dataset.sexo;
+            if (match) {
+              state.sexo = b.dataset.sexo;
+              matchedPreset = true;
+            }
             b.classList.toggle('is-active', match);
             b.setAttribute('aria-pressed', String(match));
           });
+
+          if (!matchedPreset && sexoRaw) {
+            state.sexo = 'Outro';
+            els.sexoBtnGroup.querySelectorAll('.toggle-choice-btn').forEach(function (b) {
+              const isOutro = b.dataset.sexo === 'Outro';
+              b.classList.toggle('is-active', isOutro);
+              b.setAttribute('aria-pressed', String(isOutro));
+            });
+            els.sexoOutroWrap.classList.remove('hidden');
+            els.sexoOutroInput.value = sexoRaw;
+          } else if (state.sexo === 'Outro') {
+            els.sexoOutroWrap.classList.remove('hidden');
+            els.sexoOutroInput.value = '';
+          } else {
+            els.sexoOutroWrap.classList.add('hidden');
+            els.sexoOutroInput.value = '';
+          }
         }
 
         if (profile.telefone) {
@@ -3915,7 +3957,9 @@
           p_nome: sanitizeInput(els.nomeInput.value, 150),
           p_cpf: sanitizeInput(els.cpfInput.value, 14),
           p_data_nascimento: sanitizeInput(els.dataNascimentoInput.value, 10),
-          p_sexo: state.sexo ? sanitizeInput(state.sexo, 30) : null,
+          p_sexo: state.sexo === 'Outro'
+            ? (sanitizeInput(els.sexoOutroInput.value, 30) || 'Outro')
+            : (state.sexo ? sanitizeInput(state.sexo, 30) : null),
           p_telefone: sanitizeInput(els.telefoneInput.value, 15),
           p_email: sanitizeInput(els.emailInput.value, 150) || null,
           p_cep: sanitizeInput(els.cepInput.value, 10) || null,
@@ -3928,7 +3972,9 @@
           p_cadunico: sanitizeInput(buildConditionalValue(state.cadunicoChoice, els.cadunicoDetalheInput), 60),
           p_alergia: sanitizeInput(buildConditionalValue(state.alergiaChoice, els.alergiaDetalheInput), 170),
           p_medicamento: sanitizeInput(buildConditionalValue(state.medicamentoChoice, els.medicamentoDetalheInput), 170),
-          p_observacoes: null,
+          p_observacoes: sanitizeInput(els.nomeSocialInput.value, 150)
+            ? ('Nome Social: ' + sanitizeInput(els.nomeSocialInput.value, 150))
+            : null,
           p_tempo_residencia_meses: 0,
           p_renda_per_capita: null,
           p_desempregado: false,
@@ -4042,6 +4088,12 @@
           b.classList.remove('is-active');
           b.setAttribute('aria-pressed', 'false');
         });
+        els.sexoOutroWrap.classList.add('hidden');
+        els.sexoOutroInput.value = '';
+        els.nomeSocialWrap.classList.add('hidden');
+        els.nomeSocialInput.value = '';
+        els.toggleNomeSocialBtn.classList.remove('is-active');
+        els.toggleNomeSocialBtn.setAttribute('aria-expanded', 'false');
 
         resetYesNoGroup(els.cadunicoBtnGroup, 'cadunicoChoice', els.cadunicoDetalheWrap, els.cadunicoDetalheInput);
         resetYesNoGroup(els.alergiaBtnGroup, 'alergiaChoice', els.alergiaDetalheWrap, els.alergiaDetalheInput);
@@ -4196,6 +4248,22 @@
         els.telefoneInput.addEventListener('blur', function () { validateTelefone(true); });
         els.emailInput.addEventListener('blur', function () { validateEmail(true); });
 
+        // Botão para abrir/fechar campo de Nome Social
+        els.toggleNomeSocialBtn.addEventListener('click', function () {
+          const isOpen = !els.nomeSocialWrap.classList.contains('hidden');
+          if (isOpen) {
+            els.nomeSocialWrap.classList.add('hidden');
+            els.nomeSocialInput.value = '';
+            els.toggleNomeSocialBtn.classList.remove('is-active');
+            els.toggleNomeSocialBtn.setAttribute('aria-expanded', 'false');
+          } else {
+            els.nomeSocialWrap.classList.remove('hidden');
+            els.toggleNomeSocialBtn.classList.add('is-active');
+            els.toggleNomeSocialBtn.setAttribute('aria-expanded', 'true');
+            setTimeout(function () { els.nomeSocialInput.focus(); }, 40);
+          }
+        });
+
         // Botões rápidos de Sexo
         const sexoBtns = els.sexoBtnGroup.querySelectorAll('.toggle-choice-btn');
         sexoBtns.forEach(function (btn) {
@@ -4207,6 +4275,14 @@
               b.classList.toggle('is-active', active);
               b.setAttribute('aria-pressed', String(active));
             });
+
+            if (state.sexo === 'Outro') {
+              els.sexoOutroWrap.classList.remove('hidden');
+              setTimeout(function () { els.sexoOutroInput.focus(); }, 40);
+            } else {
+              els.sexoOutroWrap.classList.add('hidden');
+              els.sexoOutroInput.value = '';
+            }
           });
         });
 
