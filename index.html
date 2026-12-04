@@ -431,8 +431,21 @@
       font-size: 0.96rem;
       font-weight: 400;
       color: var(--text-secondary);
-      white-space: pre-line;
-      line-height: 1.6;
+      line-height: 1.55;
+    }
+
+    .syllabus-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .syllabus-item {
+      margin: 0;
+      padding: 0;
     }
 
     /* =====================================================================
@@ -3360,6 +3373,21 @@
         });
       }
 
+      let scrollToContinueTimer = null;
+      function scrollToStep1Continue() {
+        if (scrollToContinueTimer) {
+          window.clearTimeout(scrollToContinueTimer);
+        }
+        scrollToContinueTimer = window.setTimeout(function () {
+          scrollToContinueTimer = null;
+          window.requestAnimationFrame(function () {
+            if (els.nextFromStep1Btn) {
+              els.nextFromStep1Btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+          });
+        }, 100);
+      }
+
       function renderCursosCards(focusSelected) {
         els.cursosCardsList.replaceChildren();
 
@@ -3413,8 +3441,15 @@
           card.appendChild(summaryLine);
 
           // 3) Link discreto opcional para o conteúdo programático
-          const conteudo = curso.conteudo_programatico ? String(curso.conteudo_programatico).trim() : '';
-          if (conteudo) {
+          const conteudoItems = curso.conteudo_programatico
+            ? String(curso.conteudo_programatico)
+                .split(/[;\r\n]+/)
+                .map(function (item) {
+                  return item.replace(/;+\s*$/, '').replace(/\s+/g, ' ').trim();
+                })
+                .filter(Boolean)
+            : [];
+          if (conteudoItems.length > 0) {
             const sylBoxId = 'syllabusBox-' + idx;
             const sylLink = document.createElement('button');
             sylLink.type = 'button';
@@ -3426,7 +3461,16 @@
             const sylBox = document.createElement('div');
             sylBox.id = sylBoxId;
             sylBox.className = 'syllabus-box hidden';
-            sylBox.textContent = conteudo;
+
+            const sylList = document.createElement('ul');
+            sylList.className = 'syllabus-list';
+            conteudoItems.forEach(function (topic) {
+              const li = document.createElement('li');
+              li.className = 'syllabus-item';
+              li.textContent = topic;
+              sylList.appendChild(li);
+            });
+            sylBox.appendChild(sylList);
 
             sylLink.addEventListener('click', function (e) {
               e.stopPropagation();
@@ -3449,6 +3493,7 @@
               hideStepAlert();
               renderCursosCards(Boolean(viaKeyboard));
               updateMobileStickyBar();
+              scrollToStep1Continue();
             }
 
             card.addEventListener('click', function () {
