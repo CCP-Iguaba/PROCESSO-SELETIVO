@@ -1258,6 +1258,12 @@
       border: 1.5px solid var(--error-border);
     }
 
+    .processo-status-pill.is-inert {
+      background: #f1f5f9;
+      color: #334155;
+      border: 1.5px solid #cbd5e1;
+    }
+
     .closed-notice {
       background: var(--warning-bg);
       border: 2px solid var(--warning-border);
@@ -2208,6 +2214,24 @@
       const DEFAULT_MSG_ENCERRADO =
         'As inscrições para este processo seletivo estão encerradas no momento. Você ainda pode digitar seu CPF abaixo para reimprimir seu comprovante ou ver os próximos passos.';
 
+      const DEFAULT_MSG_SEM_PROCESSO =
+        'Acompanhe os canais oficiais da Prefeitura Municipal de Iguaba Grande / SDETR para a divulgação de novos editais e abertura de próximas turmas.';
+
+      const PUBLIC_INERTE_MARKER = '[[SEM_PROCESSO_ATIVO]]';
+
+      function hasInerteMarker(msg) {
+        return typeof msg === 'string' && msg.trim().indexOf(PUBLIC_INERTE_MARKER) === 0;
+      }
+
+      function stripInerteMarker(msg) {
+        if (!msg) return '';
+        const text = String(msg);
+        if (text.trim().indexOf(PUBLIC_INERTE_MARKER) === 0) {
+          return text.trim().slice(PUBLIC_INERTE_MARKER.length).replace(/^\s+/, '');
+        }
+        return text;
+      }
+
       const MIN_FORM_FILL_MS = 4000;
       const SUBMIT_COOLDOWN_MS = 15000;
       const SUBMIT_COOLDOWN_KEY = 'ccp_inscricao_last_submit_v1';
@@ -2219,6 +2243,7 @@
         currentStep: 1,
         processoAtual: null,
         processoAberto: true,
+        publicMode: 'ativo',
         processosTableReady: false,
         cpfConsultado: '',
         autofilledKey: '',
@@ -2873,9 +2898,15 @@
           let activeProc = null;
           if (!procRes.error && Array.isArray(procRes.data)) {
             state.processosTableReady = true;
-            activeProc = procRes.data.find(function (p) { return p.status === 'Ativo'; }) || null;
-            state.processoAtual = activeProc || procRes.data[0] || null;
+            activeProc = procRes.data.find(function (p) { return normalizeText(p.status) === 'ativo'; }) || null;
+            const closedPublicProc = activeProc
+              ? null
+              : (procRes.data.find(function (p) {
+                  return normalizeText(p.status) === 'encerrado' && !hasInerteMarker(p.mensagem_encerrado);
+                }) || null);
+            state.processoAtual = activeProc || closedPublicProc || null;
             state.processoAberto = Boolean(activeProc);
+            state.publicMode = activeProc ? 'ativo' : (closedPublicProc ? 'encerrado' : 'inerte');
           } else {
             // Fallback amigável caso a tabela processos_seletivos ainda não tenha sido criada no SQL
             state.processosTableReady = false;
@@ -2888,6 +2919,7 @@
               mensagem_encerrado: DEFAULT_MSG_ENCERRADO
             };
             state.processoAberto = true;
+            state.publicMode = 'ativo';
           }
 
           // 2. Carrega cursos ativos e turmas abertas (filtrando pelo processo ativo quando existir)
@@ -2955,7 +2987,7 @@
          7B. TELA INICIAL (PROCESSO SELETIVO + CPF) E PAINEL DO CANDIDATO
          ===================================================================== */
       function getProcessoLabel() {
-        if (!state.processoAtual) return 'Processo Seletivo CCP 2027';
+        if (!state.processoAtual) return 'Processo Seletivo CCP';
         return state.processoAtual.titulo || ('Processo Seletivo ' + state.processoAtual.codigo + ' — CCP');
       }
 
@@ -2968,36 +3000,53 @@
 
       function applyProcessoUI() {
         const procLabel = getProcessoLabel();
-        const codigo = state.processoAtual && state.processoAtual.codigo ? String(state.processoAtual.codigo) : '2027';
+        const codigo = state.processoAtual && state.processoAtual.codigo ? String(state.processoAtual.codigo) : '';
 
-        els.headerProcessTitle.textContent = procLabel;
-        els.headerProcessSub.textContent = state.processoAberto
-          ? 'Inscrições Abertas • Cursos Gratuitos do Centro de Capacitação Profissional (CCP)'
-          : 'Inscrições Encerradas • Consulta de Comprovante e Próximos Passos';
-        els.receiptTitle.textContent = 'Comprovante de Inscrição — ' + procLabel;
+        if (state.publicMode === 'ativo') {
+          els.headerProcessTitle.textContent = procLabel;
+          els.headerProcessSub.textContent = 'Inscrições Abertas • Cursos Gratuitos do Centro de Capacitação Profissional (CCP)';
+          els.receiptTitle.textContent = 'Comprovante de Inscrição — ' + procLabel;
 
-        els.gateProcessHeading.textContent = procLabel;
-
-        if (state.processoAberto) {
+          els.gateProcessHeading.textContent = procLabel;
           els.gateStatusPill.className = 'processo-status-pill is-open';
-          els.gateStatusPill.textContent = 'Inscrições Abertas — Edição ' + codigo;
+          els.gateStatusPill.textContent = 'Inscrições Abertas — Edição ' + (codigo || 'Atual');
           els.gateProcessDesc.textContent =
             'Para começar sua inscrição gratuita ou consultar uma inscrição já feita neste processo seletivo, digite o seu CPF abaixo.';
           els.gateClosedNotice.classList.add('hidden');
+          els.cpfGateForm.classList.remove('hidden');
           els.gateClosedNextSteps.classList.add('hidden');
           els.gateContinueText.textContent = 'Continuar →';
-        } else {
+        } else if (state.publicMode === 'encerrado' && state.processoAtual) {
+          const cleanClosedMsg = stripInerteMarker(state.processoAtual.mensagem_encerrado || '').trim();
+          els.headerProcessTitle.textContent = procLabel;
+          els.headerProcessSub.textContent = 'Inscrições Encerradas • Consulta de Comprovante e Próximos Passos';
+          els.receiptTitle.textContent = 'Comprovante de Inscrição — ' + procLabel;
+
+          els.gateProcessHeading.textContent = procLabel;
           els.gateStatusPill.className = 'processo-status-pill is-closed';
-          els.gateStatusPill.textContent = 'Inscrições Encerradas — Edição ' + codigo;
+          els.gateStatusPill.textContent = 'Inscrições Encerradas — Edição ' + (codigo || 'Atual');
           els.gateProcessDesc.textContent =
             'Digite o seu CPF abaixo para consultar sua inscrição, reimprimir o comprovante ou ver os próximos passos.';
-          els.gateClosedNotice.textContent = (state.processoAtual && state.processoAtual.mensagem_encerrado)
-            ? String(state.processoAtual.mensagem_encerrado)
-            : DEFAULT_MSG_ENCERRADO;
+          els.gateClosedNotice.textContent = cleanClosedMsg || DEFAULT_MSG_ENCERRADO;
           els.gateClosedNotice.classList.remove('hidden');
+          els.cpfGateForm.classList.remove('hidden');
           els.gateClosedNextStepsBody.textContent = getProximosPassosText();
           els.gateClosedNextSteps.classList.remove('hidden');
           els.gateContinueText.textContent = 'Consultar meu CPF →';
+        } else {
+          els.headerProcessTitle.textContent = 'Centro de Capacitação Profissional — CCP';
+          els.headerProcessSub.textContent = 'Sem processo seletivo ativo no momento';
+          els.receiptTitle.textContent = 'Comprovante de Inscrição — Processo Seletivo CCP';
+
+          els.gateProcessHeading.textContent = 'Nenhum processo seletivo ativo no momento';
+          els.gateStatusPill.className = 'processo-status-pill is-inert';
+          els.gateStatusPill.textContent = 'Sem Processo Seletivo';
+          els.gateProcessDesc.textContent =
+            'No momento não há processo seletivo em andamento ou com inscrições abertas no Centro de Capacitação Profissional (CCP).';
+          els.gateClosedNotice.textContent = DEFAULT_MSG_SEM_PROCESSO;
+          els.gateClosedNotice.classList.remove('hidden');
+          els.cpfGateForm.classList.add('hidden');
+          els.gateClosedNextSteps.classList.add('hidden');
         }
       }
 
@@ -3059,6 +3108,14 @@
       }
 
       function openWizardWithCpf(cpfFormatted) {
+        if (!state.processoAberto) {
+          showCpfGateScreen(false);
+          showGateAlert(
+            'Inscrições encerradas',
+            'No momento não há processo seletivo ativo para novas inscrições.'
+          );
+          return;
+        }
         state.selectedCursoNome = '';
         state.selectedTurmaId = '';
         state.wizardOpenedAt = Date.now();
@@ -3180,7 +3237,7 @@
 
       async function handleCpfGateSubmit(event) {
         event.preventDefault();
-        if (state.isCheckingCpf || state.isLoading) return;
+        if (state.isCheckingCpf || state.isLoading || state.publicMode === 'inerte') return;
         // Honeypot anti-bot: aborta silenciosamente se preenchido
         if (els.gateWebsiteHp && els.gateWebsiteHp.value.trim() !== '') {
           return;
@@ -3986,6 +4043,14 @@
 
         hideStepAlert();
 
+        if (!state.processoAberto) {
+          showStepAlert(
+            'Inscrições encerradas',
+            'No momento não há processo seletivo ativo. Novas inscrições estão bloqueadas.'
+          );
+          return;
+        }
+
         // Proteção anti-bot: tempo mínimo de preenchimento do formulário
         if (state.wizardOpenedAt && (Date.now() - state.wizardOpenedAt) < MIN_FORM_FILL_MS) {
           showStepAlert('Aguarde um instante', 'Por favor, revise seus dados com calma antes de finalizar a inscrição.');
@@ -4055,6 +4120,35 @@
 
         try {
           const client = initSupabaseClient();
+          if (state.processosTableReady) {
+            const liveCheck = await client
+              .from('processos_seletivos')
+              .select('id, codigo, titulo, status, proximos_passos, mensagem_encerrado')
+              .in('status', ['Ativo', 'Encerrado'])
+              .order('created_at', { ascending: false })
+              .limit(10);
+            if (!liveCheck.error && Array.isArray(liveCheck.data)) {
+              const activeLive = liveCheck.data.find(function (p) { return normalizeText(p.status) === 'ativo'; }) || null;
+              if (!activeLive) {
+                const closedLive = liveCheck.data.find(function (p) {
+                  return normalizeText(p.status) === 'encerrado' && !hasInerteMarker(p.mensagem_encerrado);
+                }) || null;
+                state.processoAtual = closedLive || null;
+                state.processoAberto = false;
+                state.publicMode = closedLive ? 'encerrado' : 'inerte';
+                state.turmas = [];
+                applyProcessoUI();
+                showCpfGateScreen(false);
+                if (closedLive) {
+                  showGateAlert(
+                    'Inscrições encerradas',
+                    'O processo seletivo foi encerrado e não aceita novas inscrições no momento.'
+                  );
+                }
+                return;
+              }
+            }
+          }
           const { data, error } = await client.rpc('registrar_inscricao', payload);
 
           if (error) {
