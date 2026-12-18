@@ -397,6 +397,14 @@
       color: var(--green-dark);
     }
 
+    .choice-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      margin-top: 0.25rem;
+    }
+
     .syllabus-link {
       align-self: flex-start;
       margin-top: 0.1rem;
@@ -2857,9 +2865,19 @@
         return supabaseClient;
       }
 
+      function isTurmaDisponivelInscricao(turma) {
+        if (!turma) return false;
+        if (turma.matriculas_bloqueadas === true) return false;
+        if (turma.status !== undefined && turma.status !== null && String(turma.status).trim() !== 'Ativo') {
+          return false;
+        }
+        return true;
+      }
+
       function getTurmasForCurso(cursoNome) {
         const targetNorm = normalizeText(cursoNome);
         return state.turmas.filter(function (turma) {
+          if (!isTurmaDisponivelInscricao(turma)) return false;
           return turma.curso_nome === cursoNome || normalizeText(turma.curso_nome) === targetNorm;
         });
       }
@@ -2926,7 +2944,7 @@
           async function fetchOpenTurmas() {
             let qWithHorario = client
               .from('turmas')
-              .select('id, curso_nome, identificador, dia_semana, turno, horario, data_inicio, data_fim')
+              .select('id, curso_nome, identificador, dia_semana, turno, horario, data_inicio, data_fim, vagas_limite, status, matriculas_bloqueadas')
               .eq('status', 'Ativo')
               .eq('matriculas_bloqueadas', false);
             if (state.processosTableReady && activeProc) {
@@ -2938,7 +2956,7 @@
             if (/(horario|processo_seletivo_id)/i.test(String(res1.error.message || ''))) {
               let qFallback = client
                 .from('turmas')
-                .select('id, curso_nome, identificador, dia_semana, turno, data_inicio, data_fim')
+                .select('id, curso_nome, identificador, dia_semana, turno, data_inicio, data_fim, vagas_limite, status, matriculas_bloqueadas')
                 .eq('status', 'Ativo')
                 .eq('matriculas_bloqueadas', false);
               if (state.processosTableReady && activeProc && !/processo_seletivo_id/i.test(String(res1.error.message || ''))) {
@@ -3600,22 +3618,24 @@
 
         turmasDisponiveis.forEach(function (turma) {
           const alreadyEnrolled = isTurmaAlreadyEnrolled(turma);
-          if (alreadyEnrolled && String(state.selectedTurmaId) === String(turma.id)) {
+          const isAdminBlocked = !isTurmaDisponivelInscricao(turma);
+          const isDisabled = alreadyEnrolled || isAdminBlocked;
+          if (isDisabled && String(state.selectedTurmaId) === String(turma.id)) {
             state.selectedTurmaId = '';
           }
-          const isSelected = !alreadyEnrolled && String(state.selectedTurmaId) === String(turma.id);
+          const isSelected = !isDisabled && String(state.selectedTurmaId) === String(turma.id);
           const turnoLabel = formatTurnoAmigavel(turma.turno);
           const horarioLabel = extractTurmaHorario(turma);
 
           const card = document.createElement('div');
-          card.className = 'choice-card' + (isSelected ? ' is-selected' : '') + (alreadyEnrolled ? ' is-disabled' : '');
+          card.className = 'choice-card' + (isSelected ? ' is-selected' : '') + (isDisabled ? ' is-disabled' : '');
           card.setAttribute('role', 'radio');
           card.setAttribute('aria-checked', String(isSelected));
-          card.setAttribute('aria-disabled', String(alreadyEnrolled));
-          card.tabIndex = alreadyEnrolled ? -1 : 0;
+          card.setAttribute('aria-disabled', String(isDisabled));
+          card.tabIndex = isDisabled ? -1 : 0;
           if (isSelected) selectedCardEl = card;
 
-          // 1) Horário em destaque + selo "Escolher" / "✓ Escolhido" / "✓ Já inscrito"
+          // 1) Horário em destaque + selo "Escolher" / "✓ Escolhido" / "✓ Já inscrito" / "Indisponível"
           const top = document.createElement('div');
           top.className = 'choice-card-top';
 
@@ -3635,13 +3655,15 @@
           badge.setAttribute('aria-hidden', 'true');
           badge.textContent = alreadyEnrolled
             ? '\u2713 Já inscrito'
-            : (isSelected ? '\u2713 Escolhido' : 'Escolher');
+            : (isAdminBlocked
+                ? 'Indisponível'
+                : (isSelected ? '\u2713 Escolhido' : 'Escolher'));
 
           top.appendChild(title);
           top.appendChild(badge);
           card.appendChild(top);
 
-          // 2) Textos de apoio leves (peso normal, 16px, line-height 1.55)
+          // 2) Textos de apoio leves (peso normal, 16px, line-height 1.55) + oferta do Edital
           const supportStack = document.createElement('div');
           supportStack.className = 'choice-support-stack';
 
@@ -3649,12 +3671,28 @@
           periodoEl.className = 'choice-support-line';
           periodoEl.textContent = alreadyEnrolled
             ? 'Você já possui inscrição ativa nesta turma.'
-            : 'Período: ' + formatPeriodo(turma.data_inicio, turma.data_fim);
+            : (isAdminBlocked
+                ? 'Inscrições temporariamente indisponíveis para esta turma.'
+                : 'Período: ' + formatPeriodo(turma.data_inicio, turma.data_fim));
           supportStack.appendChild(periodoEl);
+
+          if (!alreadyEnrolled && !isAdminBlocked) {
+            const vagasLimiteNum = Number(turma.vagas_limite);
+            const vagasLabel = Number.isFinite(vagasLimiteNum) && vagasLimiteNum > 0
+              ? ('Inscrições abertas \u2022 ' + vagasLimiteNum + (vagasLimiteNum === 1 ? ' vaga' : ' vagas'))
+              : 'Inscrições abertas';
+            const metaRow = document.createElement('div');
+            metaRow.className = 'choice-meta-row';
+            const ofertaPill = document.createElement('span');
+            ofertaPill.className = 'meta-pill meta-pill-green';
+            ofertaPill.textContent = vagasLabel;
+            metaRow.appendChild(ofertaPill);
+            supportStack.appendChild(metaRow);
+          }
 
           card.appendChild(supportStack);
 
-          if (!alreadyEnrolled) {
+          if (!isDisabled) {
             function selectThisTurma(viaKeyboard) {
               state.selectedTurmaId = String(turma.id);
               hideStepAlert();
@@ -3753,6 +3791,10 @@
         const turma = getSelectedTurmaObject();
         if (!turma) {
           showStepAlert('Escolha um dia e horário', 'Toque em uma das opções de turma acima para continuar.');
+          return false;
+        }
+        if (!isTurmaDisponivelInscricao(turma)) {
+          showStepAlert('Turma indisponível', 'Esta turma está bloqueada para novas inscrições no momento. Escolha outra opção.');
           return false;
         }
         return true;
